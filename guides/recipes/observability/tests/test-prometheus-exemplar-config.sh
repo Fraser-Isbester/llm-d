@@ -2,7 +2,9 @@
 # Verifies the Grafana/Prometheus wiring that metric-to-trace navigation needs
 # (llm-d#2462). Exemplars are dropped silently at every stage they are not
 # configured for, so each of these is asserted on the values file that would
-# actually be handed to helm rather than on the script source.
+# actually be handed to helm rather than on the script source. It also checks
+# the kube-state-metrics label allowlist that OpenCost cost attribution needs
+# (llm-d#3155).
 #
 # The installer runs for real against the stub binaries in tests/bin, so no
 # cluster is required. The helm stub keeps a copy of the values file it is
@@ -106,6 +108,21 @@ assert_common() { # yaml-file
   check "at most one jsonData block" "true" "$([[ "$blocks" -le 1 ]] && echo true || echo false)"
 }
 
+# Fresh installs only: an upgrade of an existing release sends just the
+# datasource change and keeps the rest with --reuse-values.
+assert_label_allowlist() { # yaml-file
+  local y="$1"
+  # kube-prometheus-stack's default allowlist is empty, so without this
+  # kube_pod_labels carries no llm-d.ai/* labels and OpenCost cannot attribute
+  # costs by model (install-opencost.sh's config check fails).
+  local pods label
+  pods="$(yq e '."kube-state-metrics".metricLabelsAllowlist[]? | select(test("^pods="))' "$y")"
+  for label in llm-d.ai/model llm-d.ai/inference-shared; do
+    check "kube-state-metrics allowlists pod label ${label}" "true" \
+      "$([[ ",${pods#pods=[}" == *",${label}"[],]* ]] && echo true || echo false)"
+  done
+}
+
 assert_linked() { # yaml-file namespace [jaeger-ui-url]
   local y="$1" ns="$2" ui="${3:-http://localhost:16686}"
   check "jaeger datasource present" "1" "$(yq e "[$JAEGER_DS] | length" "$y")"
@@ -131,6 +148,7 @@ echo "tracing not installed (central mode)"
 render no-tracing
 if rendered no-tracing; then
   assert_common "${WORK_DIR}/no-tracing.yaml"
+  assert_label_allowlist "${WORK_DIR}/no-tracing.yaml"
   assert_unlinked "${WORK_DIR}/no-tracing.yaml"
   # Following the setup docs installs monitoring before tracing, so the skip
   # has to say how to add the links afterwards.
@@ -142,6 +160,7 @@ echo "tracing installed (central mode)"
 STUB_JAEGER_NAMESPACES=tracing render central
 if rendered central; then
   assert_common "${WORK_DIR}/central.yaml"
+  assert_label_allowlist "${WORK_DIR}/central.yaml"
   assert_linked "${WORK_DIR}/central.yaml" tracing
 fi
 
@@ -149,6 +168,7 @@ echo "tracing installed, tls enabled (central mode)"
 STUB_JAEGER_NAMESPACES=tracing render central-tls -t
 if rendered central-tls; then
   assert_common "${WORK_DIR}/central-tls.yaml"
+  assert_label_allowlist "${WORK_DIR}/central-tls.yaml"
   assert_linked "${WORK_DIR}/central-tls.yaml" tracing
   # The tls branch writes its own jsonData; both settings have to survive.
   check "tlsSkipVerify kept alongside the link" "true" \
@@ -159,6 +179,7 @@ echo "tracing installed (individual mode)"
 STUB_JAEGER_NAMESPACES=tracing render individual -i -n my-namespace
 if rendered individual; then
   assert_common "${WORK_DIR}/individual.yaml"
+  assert_label_allowlist "${WORK_DIR}/individual.yaml"
   assert_linked "${WORK_DIR}/individual.yaml" tracing
 fi
 
@@ -166,6 +187,7 @@ echo "explicit TRACING_NAMESPACE override"
 STUB_JAEGER_NAMESPACES="observability tracing" TRACING_NAMESPACE=observability render override
 if rendered override; then
   assert_common "${WORK_DIR}/override.yaml"
+  assert_label_allowlist "${WORK_DIR}/override.yaml"
   assert_linked "${WORK_DIR}/override.yaml" observability
 fi
 
@@ -173,6 +195,7 @@ echo "explicit JAEGER_UI_URL override"
 STUB_JAEGER_NAMESPACES=tracing JAEGER_UI_URL="https://jaeger.example.com" render ui-override
 if rendered ui-override; then
   assert_common "${WORK_DIR}/ui-override.yaml"
+  assert_label_allowlist "${WORK_DIR}/ui-override.yaml"
   assert_linked "${WORK_DIR}/ui-override.yaml" tracing "https://jaeger.example.com"
 fi
 
@@ -183,6 +206,7 @@ echo "TRACING_NAMESPACE points at a namespace with no jaeger"
 STUB_JAEGER_NAMESPACES=tracing TRACING_NAMESPACE=wrong-namespace render bad-override
 if rendered bad-override; then
   assert_common "${WORK_DIR}/bad-override.yaml"
+  assert_label_allowlist "${WORK_DIR}/bad-override.yaml"
   assert_unlinked "${WORK_DIR}/bad-override.yaml"
 fi
 
@@ -192,6 +216,7 @@ echo "jaeger in several namespaces"
 STUB_JAEGER_NAMESPACES="team-b team-a" render several
 if rendered several; then
   assert_common "${WORK_DIR}/several.yaml"
+  assert_label_allowlist "${WORK_DIR}/several.yaml"
   assert_linked "${WORK_DIR}/several.yaml" team-a
   check_contains "warning names every match" "${WORK_DIR}/several.log" "team-a, team-b"
   check_contains "warning points at TRACING_NAMESPACE" "${WORK_DIR}/several.log" "Set TRACING_NAMESPACE"
