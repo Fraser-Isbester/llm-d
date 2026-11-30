@@ -581,6 +581,12 @@ coreDns:
   enabled: false
 kubeDns:
   enabled: false
+# Expose llm-d.ai/* labels in kube_pod_labels and kube_node_labels so OpenCost
+# can attribute allocation costs by model (see inferencecost/README.md).
+kube-state-metrics:
+  metricLabelsAllowlist:
+    - pods=[llm-d.ai/role,llm-d.ai/model,llm-d.ai/accelerator-vendor,llm-d.ai/accelerator-variant,llm-d.ai/engine-type,llm-d.ai/inference-serving,llm-d.ai/managed,llm-d.ai/inference-shared]
+    - nodes=[llm-d.ai/accelerator-vendor,llm-d.ai/accelerator-variant]
 grafana:
   adminPassword: admin
   service:
@@ -646,6 +652,12 @@ coreDns:
   enabled: false
 kubeDns:
   enabled: false
+# Expose llm-d.ai/* labels in kube_pod_labels and kube_node_labels so OpenCost
+# can attribute allocation costs by model (see inferencecost/README.md).
+kube-state-metrics:
+  metricLabelsAllowlist:
+    - pods=[llm-d.ai/role,llm-d.ai/model,llm-d.ai/accelerator-vendor,llm-d.ai/accelerator-variant,llm-d.ai/engine-type,llm-d.ai/inference-serving,llm-d.ai/managed,llm-d.ai/inference-shared]
+    - nodes=[llm-d.ai/accelerator-vendor,llm-d.ai/accelerator-variant]
 grafana:
   adminPassword: admin
   service:
